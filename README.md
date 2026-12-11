@@ -1,6 +1,6 @@
 # brain_alpha_scraper
 
-Tách ra từ `generic_miner`: đăng nhập WorldQuant BRAIN (kể cả consultant quét mặt Persona) và cào alpha đã simulate / đã submit. Chỉ đọc dữ liệu: không simulate, không submit.
+đăng nhập WorldQuant BRAIN (kể cả consultant quét mặt Persona) và cào alpha đã simulate / đã submit. Chỉ đọc dữ liệu: không simulate, không submit.
 
 ## GUI
 
