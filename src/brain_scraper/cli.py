@@ -3,25 +3,23 @@
 Vi du:
   python -m brain_scraper login
   python -m brain_scraper login --force
-  python -m brain_scraper simulated --region USA --universe TOP3000 --from 2026-11-01 --to 2026-12-07
-  python -m brain_scraper simulated --region CHN --universe TOP2000U --from 2026-11-01 --to 2026-12-07 --yearly
-  python -m brain_scraper submitted                 # status ACTIVE
-  python -m brain_scraper submitted --status ALL --stage OS
+  python -m brain_scraper simulated -n 500          # 500 alpha simulate moi nhat
+  python -m brain_scraper submitted -n 100          # 100 alpha submit moi nhat
+  python -m brain_scraper submitted --all           # tat ca alpha da submit
+  python -m brain_scraper submitted --all --yearly
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
-import sys
-from datetime import date, timedelta
 from pathlib import Path
 
-from .alpha_scraper import AlphaScrapeProfile, BrainAlphaScraper, StopRequested
+from .alpha_scraper import StopRequested
 from .auth import login
 from .client import BrainClient
 from .config import BrainConfig
-from .submitted_scraper import SubmittedAlphaScraper
+from .latest_scraper import LatestAlphaScraper
 
 
 def _load_env(root: Path) -> None:
@@ -48,20 +46,13 @@ def main(argv: list[str] | None = None) -> int:
     p_login.add_argument("--force", action="store_true", help="bo cookie cu, dang nhap lai")
     p_login.add_argument("--timeout", type=float, default=300, help="giay cho quet mat")
 
-    today = date.today()
-    p_sim = sub.add_parser("simulated", help="cao alpha da simulate")
-    p_sim.add_argument("--region", default="USA")
-    p_sim.add_argument("--universe", default="TOP3000")
-    p_sim.add_argument("--from", dest="date_from", default=(today - timedelta(days=30)).isoformat())
-    p_sim.add_argument("--to", dest="date_to", default=today.isoformat())
-    p_sim.add_argument("--max", type=int, default=0, help="so luong toi da (0 = tat ca)")
-    p_sim.add_argument("--yearly", action="store_true", help="lay them yearly stats (cham hon)")
-
-    p_sub = sub.add_parser("submitted", help="cao alpha da submit")
-    p_sub.add_argument("--status", default="ACTIVE", help="ACTIVE | ALL | status khac")
-    p_sub.add_argument("--stage", default="IS", choices=["IS", "OS", "is", "os"])
-    p_sub.add_argument("--page-limit", type=int, default=100)
-    p_sub.add_argument("--max", type=int, default=0, help="so luong toi da (0 = tat ca)")
+    for name, hlp in (("simulated", "cao N alpha da simulate moi nhat"),
+                      ("submitted", "cao N alpha da submit moi nhat")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("-n", "--count", type=int, default=500, help="so alpha moi nhat")
+        if name == "submitted":
+            p.add_argument("--all", action="store_true", help="cao tat ca alpha da submit")
+        p.add_argument("--yearly", action="store_true", help="lay them yearly stats (cham)")
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
@@ -83,30 +74,15 @@ def main(argv: list[str] | None = None) -> int:
 
     login(client)
 
-    if args.cmd == "simulated":
-        profile = AlphaScrapeProfile.from_values(
-            region=args.region, universe=args.universe,
-            date_from=args.date_from, date_to=args.date_to,
-        )
-        scraper = BrainAlphaScraper(client, root_dir=root, log=_log,
-                                    reauth_callback=lambda: login(client),
-                                    fetch_yearly_stats=args.yearly, max_rows=args.max or None)
-        try:
-            m = scraper.scrape_profile(profile)
-        except (KeyboardInterrupt, StopRequested):
-            _log("Da dung.")
-            return 130
-        _log(f"Xong: {m['count']} alpha -> {m['output_csv']}")
-        return 0
-
-    if args.cmd == "submitted":
-        status = None if str(args.status).upper() == "ALL" else args.status.upper()
-        m = SubmittedAlphaScraper(client, root_dir=root, log=_log).scrape(
-            status=status, stage=args.stage, page_limit=args.page_limit, max_rows=args.max or None)
-        _log(f"Xong: {m['count']} alpha -> {m['output_csv']}")
-        return 0
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    limit = None if getattr(args, "all", False) else args.count
+    scraper = LatestAlphaScraper(client, root_dir=root, log=_log,
+                                 reauth_callback=lambda: login(client),
+                                 fetch_yearly_stats=args.yearly)
+    try:
+        m = scraper.scrape_latest(args.cmd, limit)
+    except (KeyboardInterrupt, StopRequested):
+        _log("Da dung.")
+        return 130
+    _log(f"Xong: {m['count']} alpha -> {m['output_csv']}")
+    _log(f"Raw JSONL: {m['output_jsonl']}")
+    return 0

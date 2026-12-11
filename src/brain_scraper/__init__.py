@@ -15,6 +15,7 @@ from .client import (
 from .auth import login
 from .alpha_scraper import AlphaScrapeProfile, BrainAlphaScraper, StopRequested
 from .submitted_scraper import SubmittedAlphaScraper
+from .latest_scraper import LatestAlphaScraper, flatten_alpha
 
 __all__ = [
     "BrainConfig",
@@ -29,4 +30,6 @@ __all__ = [
     "BrainAlphaScraper",
     "StopRequested",
     "SubmittedAlphaScraper",
+    "LatestAlphaScraper",
+    "flatten_alpha",
 ]

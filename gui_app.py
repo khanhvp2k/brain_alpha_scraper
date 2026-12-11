@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import sys
 import threading
-from datetime import date, timedelta
+
 from pathlib import Path
 
 import pandas as pd
@@ -22,20 +22,14 @@ except Exception:  # noqa: BLE001
     pass
 
 from brain_scraper import (  # noqa: E402
-    AlphaScrapeProfile,
-    BrainAlphaScraper,
     BrainClient,
     BrainConfig,
     BrainRateLimited,
     PersonaAuthRequired,
+    LatestAlphaScraper,
     StopRequested,
-    SubmittedAlphaScraper,
 )
 
-REGIONS = ["USA", "CHN", "EUR", "ASI", "GLB", "JPN", "KOR", "TWN", "HKG", "AMR", "DEU", "GBR", "IND"]
-UNIVERSES = ["TOP3000", "TOP1000", "TOP500", "TOP200", "TOP2000U", "TOP1200", "TOP800", "TOP400",
-             "TOP600", "TOPSP500", "TOPDIV3000", "MINVOL1M", "ILLIQUID_MINVOL1M"]
-STATUSES = ["ACTIVE", "ALL", "UNSUBMITTED", "DECOMMISSIONED"]
 
 st.set_page_config(page_title="BRAIN Alpha Scraper", page_icon="📥", layout="wide")
 
@@ -133,34 +127,24 @@ with st.sidebar:
                     st.error(str(e))
 
 # --------------------------------------------------------------------------- #
-# Main: chon loai alpha + thong so
+# Main: chon loai alpha + so luong
 # --------------------------------------------------------------------------- #
 st.title("📥 BRAIN Alpha Scraper")
 
-kind = st.radio("Loại alpha", ["Đã simulate", "Đã submit"], horizontal=True)
-
 with st.form("scrape"):
-    if kind == "Đã simulate":
-        a, b, c, d = st.columns(4)
-        region = a.selectbox("Region", REGIONS)
-        universe = b.selectbox("Universe", UNIVERSES)
-        d_from = c.date_input("Từ ngày", date.today() - timedelta(days=30))
-        d_to = d.date_input("Đến ngày", date.today())
-        e, f = st.columns(2)
-        max_rows = e.number_input("Số lượng tối đa (0 = tất cả)", min_value=0, value=500, step=100)
-        yearly = f.checkbox("Lấy thêm yearly stats (chậm, 1 request/alpha)")
-    else:
-        a, b, c = st.columns(3)
-        status = a.selectbox("Status", STATUSES)
-        stage = b.selectbox("Metric", ["IS", "OS"])
-        max_rows = c.number_input("Số lượng tối đa (0 = tất cả)", min_value=0, value=0, step=100)
+    kind_label = st.radio("Loại alpha", ["Đã simulate", "Đã submit"], horizontal=True)
+    a, b = st.columns([2, 1])
+    count = a.number_input("Số alpha mới nhất cần cào", min_value=1, value=500, step=100)
+    take_all = b.checkbox("Cào tất cả (chỉ áp dụng cho đã submit)")
+    yearly = st.checkbox("Lấy thêm yearly stats (chậm, thêm 1 request/alpha)")
     run = st.form_submit_button("🚀 Bắt đầu cào", type="primary", disabled=not is_logged_in())
 
 if not is_logged_in():
     st.caption("Đăng nhập ở thanh bên trái trước.")
 
 if run:
-    client = ss.client
+    kind = "simulated" if kind_label == "Đã simulate" else "submitted"
+    limit = None if (kind == "submitted" and take_all) else int(count)
     progress = st.progress(0.0, text="Đang bắt đầu...")
     log_box = st.empty()
     logs: list[str] = []
@@ -169,27 +153,13 @@ if run:
         logs.append(msg)
         log_box.code("\n".join(logs[-12:]))
 
-    limit = int(max_rows) or None
+    def on_prog(done: int, total: int | None) -> None:
+        t = total or limit or max(done, 1)
+        progress.progress(min(done / max(t, 1), 1.0), text=f"{done}/{t} alpha")
+
     try:
-        if kind == "Đã simulate":
-            def on_prog(p: dict) -> None:
-                total = limit or p.get("total") or 1
-                done = min(p.get("fetched", 0), total)
-                progress.progress(min(done / total, 1.0), text=f"{done}/{total} alpha")
-
-            scraper = BrainAlphaScraper(client, root_dir=ROOT, log=log, progress=on_prog,
-                                        fetch_yearly_stats=yearly, max_rows=limit)
-            profile = AlphaScrapeProfile.from_values(region=region, universe=universe,
-                                                     date_from=d_from, date_to=d_to)
-            m = scraper.scrape_profile(profile, stop_event=threading.Event())
-        else:
-            def on_prog2(done: int, total: int | None) -> None:
-                t = limit or total or max(done, 1)
-                progress.progress(min(done / t, 1.0), text=f"{done}/{t} alpha")
-
-            m = SubmittedAlphaScraper(client, root_dir=ROOT, log=log).scrape(
-                status=None if status == "ALL" else status, stage=stage,
-                max_rows=limit, progress=on_prog2)
+        scraper = LatestAlphaScraper(ss.client, root_dir=ROOT, log=log, fetch_yearly_stats=yearly)
+        m = scraper.scrape_latest(kind, limit, stop_event=threading.Event(), on_progress=on_prog)
         progress.progress(1.0, text=f"Xong: {m['count']} alpha")
         ss.result = m
     except StopRequested:
@@ -206,8 +176,11 @@ if run:
 m = ss.result
 if m:
     st.subheader(f"Kết quả: {m['count']} alpha")
-    st.caption(f"Đã lưu: `{m['output_csv']}`")
+    st.caption(f"Đã lưu: `{m['output_csv']}`  ·  raw: `{m['output_jsonl']}`")
     df = pd.DataFrame(m["rows"])
     st.dataframe(df, use_container_width=True, height=480)
-    st.download_button("⬇️ Tải CSV", df.to_csv(index=False).encode("utf-8-sig"),
+    c1, c2 = st.columns(2)
+    c1.download_button("⬇️ Tải CSV (đầy đủ cột)", df.to_csv(index=False).encode("utf-8-sig"),
                        file_name=Path(m["output_csv"]).name, mime="text/csv")
+    c2.download_button("⬇️ Tải JSONL (raw)", Path(m["output_jsonl"]).read_bytes(),
+                       file_name=Path(m["output_jsonl"]).name, mime="application/json")

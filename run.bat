@@ -27,30 +27,20 @@ goto end
 goto end
 :menu
 echo 1) Login (consultant quet mat)
-echo 2) Cao alpha da simulate
-echo 3) Cao alpha da submit (ACTIVE)
-echo 4) Cao alpha da submit (ALL)
-echo 5) Dump raw toan bo alpha
-set /p C=Chon: 
+echo 2) Cao N alpha da simulate moi nhat
+echo 3) Cao N alpha da submit moi nhat
+echo 4) Cao TAT CA alpha da submit
+echo 5) Mo GUI
+set /p C=Chon:
+set N=500
 if "%C%"=="1" "%PY%" -m brain_scraper login
-if "%C%"=="2" (
-  set /p R=Region [USA]: 
-  set /p U=Universe [TOP3000]: 
-  set /p F=Tu ngay YYYY-MM-DD [30 ngay truoc]: 
-  set /p T=Den ngay YYYY-MM-DD [hom nay]: 
-  call :sim
-)
-if "%C%"=="3" "%PY%" -m brain_scraper submitted
-if "%C%"=="4" "%PY%" -m brain_scraper submitted --status ALL
-if "%C%"=="5" "%PY%" scripts\dump_raw_alphas.py
+if "%C%"=="2" ( set /p N=So luong [500]: & call :run simulated )
+if "%C%"=="3" ( set /p N=So luong [500]: & call :run submitted )
+if "%C%"=="4" "%PY%" -m brain_scraper submitted --all
+if "%C%"=="5" goto gui
 goto end
-:sim
-set A=
-if defined R set A=%A% --region %R%
-if defined U set A=%A% --universe %U%
-if defined F set A=%A% --from %F%
-if defined T set A=%A% --to %T%
-"%PY%" -m brain_scraper simulated %A%
+:run
+"%PY%" -m brain_scraper %1 -n %N%
 exit /b
 :end
 pause

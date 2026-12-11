@@ -26,20 +26,16 @@ if [ $# -gt 0 ]; then
   exec "$PY" -m brain_scraper "$@"
 fi
 echo "1) Login (consultant quet mat)"
-echo "2) Cao alpha da simulate"
-echo "3) Cao alpha da submit (ACTIVE)"
-echo "4) Cao alpha da submit (ALL)"
-echo "5) Dump raw toan bo alpha"
+echo "2) Cao N alpha da simulate moi nhat"
+echo "3) Cao N alpha da submit moi nhat"
+echo "4) Cao TAT CA alpha da submit"
+echo "5) Mo GUI"
 read -rp "Chon: " C
 case "$C" in
   1) exec "$PY" -m brain_scraper login ;;
-  2) read -rp "Region [USA]: " R; read -rp "Universe [TOP3000]: " U
-     read -rp "Tu ngay YYYY-MM-DD [30 ngay truoc]: " F; read -rp "Den ngay [hom nay]: " T
-     A=(); [ -n "$R" ] && A+=(--region "$R"); [ -n "$U" ] && A+=(--universe "$U")
-     [ -n "$F" ] && A+=(--from "$F"); [ -n "$T" ] && A+=(--to "$T")
-     exec "$PY" -m brain_scraper simulated "${A[@]}" ;;
-  3) exec "$PY" -m brain_scraper submitted ;;
-  4) exec "$PY" -m brain_scraper submitted --status ALL ;;
-  5) exec "$PY" scripts/dump_raw_alphas.py ;;
+  2) read -rp "So luong [500]: " N; exec "$PY" -m brain_scraper simulated -n "${N:-500}" ;;
+  3) read -rp "So luong [500]: " N; exec "$PY" -m brain_scraper submitted -n "${N:-500}" ;;
+  4) exec "$PY" -m brain_scraper submitted --all ;;
+  5) exec "$0" gui ;;
   *) echo "Lua chon khong hop le"; exit 1 ;;
 esac
