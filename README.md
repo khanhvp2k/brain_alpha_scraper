@@ -43,28 +43,6 @@ python scripts\dump_raw_alphas.py                       :: dump RAW toàn bộ a
 - `scrap/submitted/submitted_<STATUS>_<STAGE>.json|.csv` — alpha đã submit
 - `data/alpha_dump/` — raw dump
 
-Cookie lưu ở `.cache/brain_session.json`; các lần sau tự dùng lại, không phải quét mặt cho tới khi session hết hạn. Muốn dùng chung một lần login với generic_miner thì đặt `BRAIN_SESSION_PATH=D:\project\generic_miner\.cache\brain_session.json`.
+Cookie lưu ở `.cache/brain_session.json`; các lần sau tự dùng lại, không phải quét mặt cho tới khi session hết hạn.
 
-## Dùng như thư viện
 
-```python
-from brain_scraper import login, BrainAlphaScraper, AlphaScrapeProfile, SubmittedAlphaScraper
-
-client = login()   # tự restore cookie / Persona nếu cần
-profile = AlphaScrapeProfile.from_values(region="USA", universe="TOP3000",
-                                         date_from="2026-11-01", date_to="2026-12-07")
-rows = BrainAlphaScraper(client, root_dir=".").scrape_profile(profile)["rows"]
-submitted = SubmittedAlphaScraper(client).scrape(status="ACTIVE")["rows"]
-```
-
-## Cấu trúc
-
-| File | Nguồn trong generic_miner |
-|---|---|
-| `src/brain_scraper/client.py` | `src/brain_client/client.py` — chỉ giữ auth/Persona/cookie, retry/429, `get_submitted_alphas`, recordsets, yearly stats. Bỏ simulate/super alpha/check/submit. |
-| `src/brain_scraper/alpha_scraper.py` | `src/brain_client/alpha_scraper.py` (nguyên vẹn) |
-| `src/brain_scraper/config.py` | `src/brain_client/config.py` (bỏ `ExecutorConfig`) |
-| `src/brain_scraper/auth.py` | mới — luồng login CLI (thay panel Streamlit) |
-| `src/brain_scraper/submitted_scraper.py` | mới — ghi JSON/CSV từ `get_submitted_alphas` |
-| `scripts/dump_raw_alphas.py` | `scripts/dump_submitted_alphas.py` |
-| `tests/` | `test_alpha_scraper.py`, `test_brain_client_auth.py` (+ test submitted mới) |
