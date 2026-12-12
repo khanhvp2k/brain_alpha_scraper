@@ -157,18 +157,27 @@ if run:
         t = total or limit or max(done, 1)
         progress.progress(min(done / max(t, 1), 1.0), text=f"{done}/{t} alpha")
 
+    scraper = LatestAlphaScraper(ss.client, root_dir=ROOT, log=log, fetch_yearly_stats=yearly)
+
+    def show_partial() -> None:
+        out = scraper.last_output
+        if out.get("partial") and Path(out["csv"]).exists():
+            st.info(f"Đã lưu phần cào được trước khi ngắt:\n\n`{out['csv']}`\n\n`{out['jsonl']}`")
+
     try:
-        scraper = LatestAlphaScraper(ss.client, root_dir=ROOT, log=log, fetch_yearly_stats=yearly)
         m = scraper.scrape_latest(kind, limit, stop_event=threading.Event(), on_progress=on_prog)
         progress.progress(1.0, text=f"Xong: {m['count']} alpha")
         ss.result = m
     except StopRequested:
         st.warning("Đã dừng.")
+        show_partial()
     except PersonaAuthRequired as exc:
         ss.persona = exc
         st.error("Phiên đăng nhập hết hạn — quét mặt lại ở thanh bên trái.")
+        show_partial()
     except Exception as exc:  # noqa: BLE001
         st.error(f"Lỗi: {exc}")
+        show_partial()
 
 # --------------------------------------------------------------------------- #
 # Ket qua

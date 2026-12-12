@@ -82,6 +82,8 @@ def main(argv: list[str] | None = None) -> int:
         m = scraper.scrape_latest(args.cmd, limit)
     except (KeyboardInterrupt, StopRequested):
         _log("Da dung.")
+        if scraper.last_output.get("partial"):
+            _log(f"Phan da cao: {scraper.last_output['csv']}")
         return 130
     _log(f"Xong: {m['count']} alpha -> {m['output_csv']}")
     _log(f"Raw JSONL: {m['output_jsonl']}")

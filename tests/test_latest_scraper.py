@@ -92,3 +92,38 @@ def test_submitted_all_merges_statuses(tmp_path):
 def test_flatten_keeps_nested_fields():
     f = flatten_alpha(_alpha(1, "ACTIVE", BASE))
     assert f["settings.universe"] == "TOP3000" and f["is.checks.LOW_SHARPE.limit"] == 1.25
+
+
+def test_interrupted_scrape_keeps_partial_files(tmp_path):
+    data = [_alpha(i, "UNSUBMITTED", BASE) for i in range(30)]
+    client = _Client(data)
+    orig = client.session.get
+    calls = {"n": 0}
+
+    def flaky(url, params=None, timeout=None):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise KeyboardInterrupt  # mo phong bi ngat giua chung
+        return orig(url, params=params, timeout=timeout)
+
+    client.session.get = flaky
+    s = LatestAlphaScraper(client, root_dir=tmp_path, limit=5)
+    try:
+        s.scrape_latest("simulated", 30)
+    except KeyboardInterrupt:
+        pass
+    out = s.last_output
+    assert out["partial"] is True
+    lines = open(out["jsonl"], encoding="utf-8").read().splitlines()
+    assert len(lines) == 10
+    rows = list(csv.DictReader(open(out["csv"], encoding="utf-8-sig")))
+    assert len(rows) == 10 and "settings.decay" in rows[0]
+
+
+def test_success_removes_partial_files(tmp_path):
+    data = [_alpha(i, "UNSUBMITTED", BASE) for i in range(7)]
+    s = LatestAlphaScraper(_Client(data), root_dir=tmp_path, limit=5)
+    m = s.scrape_latest("simulated", 7)
+    files = sorted(p.name for p in (tmp_path / "scrap" / "simulated").iterdir())
+    assert not any(".partial." in f for f in files)
+    assert m["count"] == 7 and s.last_output["partial"] is False

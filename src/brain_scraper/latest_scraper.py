@@ -5,6 +5,9 @@
     <stem>.jsonl : moi dong = payload JSON NGUYEN VEN tu /users/self/alphas
     <stem>.csv   : trai phang moi truong (settings.*, is.*, os.*, check.<NAME>.*,
                    classifications, tags, ...) + cac cot tong hop cua BrainAlphaScraper
+- Ghi dan trong luc cao: <stem>.partial.jsonl (moi alpha 1 dong, flush ngay) va
+  <stem>.partial.csv (cap nhat moi 200 alpha). Bi ngat -> giu lai file .partial.*;
+  xong -> ghi file chinh thuc va xoa file .partial.*.
 - Vuot gioi han offset 1000 cua BRAIN bang cach phan trang theo con tro dateCreated.
 """
 
@@ -87,6 +90,8 @@ class LatestAlphaScraper(BrainAlphaScraper):
 
     def __init__(self, client: BrainClient, *, root_dir: str | Path = ".", **kw: Any):
         super().__init__(client, root_dir=root_dir, **kw)
+        # Duong dan file cua lan chay gan nhat (partial=True neu bi ngat).
+        self.last_output: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ #
     def scrape_latest(
@@ -106,6 +111,19 @@ class LatestAlphaScraper(BrainAlphaScraper):
         statuses = (SIMULATED_STATUS,) if kind == "simulated" else SUBMITTED_STATUSES
         totals: dict[str, int] = {}
         collected: dict[str, dict[str, Any]] = {}
+        rows: list[dict[str, Any]] = []
+
+        # Duong dan file xac dinh ngay tu dau de ghi dan trong luc cao.
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        label = f"{max_rows}" if max_rows else "all"
+        out_dir = self.root_dir / "scrap" / kind
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stem = f"{kind}_latest_{label}_{stamp}"
+        out_jsonl = out_dir / f"{stem}.jsonl"
+        out_csv = out_dir / f"{stem}.csv"
+        part_jsonl = out_dir / f"{stem}.partial.jsonl"
+        part_csv = out_dir / f"{stem}.partial.csv"
+        self.last_output = {"jsonl": str(part_jsonl), "csv": str(part_csv), "partial": True}
 
         def report() -> None:
             if on_progress:
@@ -114,42 +132,62 @@ class LatestAlphaScraper(BrainAlphaScraper):
                     total = max_rows
                 on_progress(min(len(collected), max_rows or len(collected)), total)
 
-        for status in statuses:
-            for alpha in self._iter_status(status, max_rows, totals, stop_event):
-                aid = str(alpha.get("id") or "")
-                if aid:
-                    collected[aid] = alpha
-                report()
+        def save_partial_csv() -> None:
+            done = {str(r.get("alpha_id")): r for r in rows}
+            snap = [done.get(aid) or self._detail_row(a, None) for aid, a in collected.items()]
+            self._write_wide_csv(part_csv, snap)
 
         sort_key = "dateSubmitted" if kind == "submitted" else "dateCreated"
-        raws = sorted(
-            collected.values(),
-            key=lambda a: str(a.get(sort_key) or a.get("dateCreated") or ""),
-            reverse=True,
-        )
-        if max_rows:
-            raws = raws[:max_rows]
+        jf = open(part_jsonl, "a", encoding="utf-8")
+        try:
+            # 1) Lay danh sach: moi alpha ghi ngay vao .partial.jsonl
+            for status in statuses:
+                for alpha in self._iter_status(status, max_rows, totals, stop_event):
+                    aid = str(alpha.get("id") or "")
+                    if aid and aid not in collected:
+                        collected[aid] = alpha
+                        jf.write(json.dumps(alpha, ensure_ascii=False) + "\n")
+                        jf.flush()
+                        if len(collected) % self.CHECKPOINT_EVERY == 0:
+                            save_partial_csv()
+                    report()
 
-        rows: list[dict[str, Any]] = []
-        for i, alpha in enumerate(raws):
-            self._raise_if_stopped(stop_event)
-            summary = self._row_from_alpha(alpha)
-            summary["date_submitted"] = alpha.get("dateSubmitted")
-            if self.fetch_yearly_stats and summary.get("alpha_id"):
-                summary.update(self.client._get_yearly_aggregates(str(summary["alpha_id"])))
-                self.log(f"Yearly stats {i + 1}/{len(raws)}")
-            flat = flatten_alpha(alpha)
-            rows.append({**summary, **flat})
+            raws = sorted(
+                collected.values(),
+                key=lambda a: str(a.get(sort_key) or a.get("dateCreated") or ""),
+                reverse=True,
+            )
+            if max_rows:
+                raws = raws[:max_rows]
 
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        label = f"{max_rows}" if max_rows else "all"
-        out_dir = self.root_dir / "scrap" / kind
-        out_dir.mkdir(parents=True, exist_ok=True)
-        stem = f"{kind}_latest_{label}_{stamp}"
-        out_jsonl = out_dir / f"{stem}.jsonl"
-        out_csv = out_dir / f"{stem}.csv"
+            # 2) Dung bang chi tiet (+ yearly stats neu chon)
+            for i, alpha in enumerate(raws):
+                self._raise_if_stopped(stop_event)
+                yearly = None
+                if self.fetch_yearly_stats and alpha.get("id"):
+                    yearly = self.client._get_yearly_aggregates(str(alpha["id"]))
+                    self.log(f"Yearly stats {i + 1}/{len(raws)}")
+                rows.append(self._detail_row(alpha, yearly))
+                if self.fetch_yearly_stats and (i + 1) % self.CHECKPOINT_EVERY == 0:
+                    save_partial_csv()
+        except BaseException:
+            # Bi ngat / loi: van luu phan da lay duoc ra .partial.*
+            jf.close()
+            if collected:
+                save_partial_csv()
+                self.log(f"Bi ngat - da luu {len(collected)} alpha vao {part_csv} va {part_jsonl}")
+            raise
+        jf.close()
+
+        # 3) Hoan tat: ghi file chinh thuc (da sap xep), xoa file partial
         self._write_jsonl(out_jsonl, raws)
         self._write_wide_csv(out_csv, rows)
+        for f in (part_jsonl, part_csv):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        self.last_output = {"jsonl": str(out_jsonl), "csv": str(out_csv), "partial": False}
         self.log(f"Saved {len(rows)} alphas -> {out_csv}")
         return {
             "kind": kind,
@@ -158,6 +196,15 @@ class LatestAlphaScraper(BrainAlphaScraper):
             "output_csv": str(out_csv),
             "rows": rows,
         }
+
+    CHECKPOINT_EVERY = 200
+
+    def _detail_row(self, alpha: dict[str, Any], yearly: Optional[dict[str, Any]]) -> dict[str, Any]:
+        summary = self._row_from_alpha(alpha)
+        summary["date_submitted"] = alpha.get("dateSubmitted")
+        if yearly:
+            summary.update(yearly)
+        return {**summary, **flatten_alpha(alpha)}
 
     # ------------------------------------------------------------------ #
     def _iter_status(
