@@ -3,6 +3,6 @@ urllib3>=2
 python-dotenv>=1.0
 qrcode>=7
 pytest>=8
-streamlit>=1.35
+streamlit>=1.46
 pandas>=2
 pillow

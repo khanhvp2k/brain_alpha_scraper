@@ -19,7 +19,7 @@ if /i "%~1"=="dump" ( shift & "%PY%" scripts\dump_raw_alphas.py %2 %3 %4 %5 %6 &
 "%PY%" -m brain_scraper %*
 goto end
 :gui
-"%PY%" -c "import streamlit, pandas, qrcode, PIL" 2>nul || (
+"%PY%" -c "import streamlit, pandas, qrcode, PIL; v=tuple(int(x) for x in streamlit.__version__.split('.')[:2]); assert v>=(1,46)" 2>nul || (
   echo [setup] Cai thu vien GUI ...
   "%PY%" -m pip install -q -e .[qr,gui]
 )

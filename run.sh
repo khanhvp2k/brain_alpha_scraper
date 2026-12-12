@@ -19,7 +19,7 @@ if [ ! -f .env ]; then
 fi
 if [ $# -gt 0 ]; then
   if [ "$1" = "gui" ]; then
-    "$PY" -c "import streamlit, pandas, qrcode, PIL" 2>/dev/null || { echo "[setup] Cai thu vien GUI ..."; "$PY" -m pip install -q -e ".[qr,gui]"; }
+    "$PY" -c "import streamlit, pandas, qrcode, PIL; v=tuple(int(x) for x in streamlit.__version__.split('.')[:2]); assert v>=(1,46)" 2>/dev/null || { echo "[setup] Cai/cap nhat thu vien GUI ..."; "$PY" -m pip install -q -e ".[qr,gui]"; }
     exec "$PY" -m streamlit run gui_app.py --server.address localhost --browser.gatherUsageStats false
   fi
   if [ "$1" = "dump" ]; then shift; exec "$PY" scripts/dump_raw_alphas.py "$@"; fi

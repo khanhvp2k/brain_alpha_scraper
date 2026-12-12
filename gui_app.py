@@ -50,7 +50,6 @@ def make_client(username: str, password: str, mode: str) -> BrainClient:
 ss = st.session_state
 ss.setdefault("client", None)
 ss.setdefault("persona", None)   # PersonaAuthRequired dang cho quet mat
-ss.setdefault("result", None)
 ss.setdefault("logs", [])
 
 
@@ -90,7 +89,7 @@ with st.sidebar:
         st.info("Chưa đăng nhập")
 
     c1, c2 = st.columns(2)
-    if c1.button("Đăng nhập", type="primary", use_container_width=True, disabled=logged):
+    if c1.button("Đăng nhập", type="primary", width="stretch", disabled=logged):
         ss.client = make_client(username, password, mode)
         try:
             ss.client.authenticate()
@@ -102,7 +101,7 @@ with st.sidebar:
             st.error(str(exc))
         except Exception as exc:  # noqa: BLE001
             st.error(f"Lỗi đăng nhập: {exc}")
-    if c2.button("Đăng xuất", use_container_width=True, disabled=ss.client is None):
+    if c2.button("Đăng xuất", width="stretch", disabled=ss.client is None):
         if ss.client is not None:
             ss.client.reset_authenticated_session()
         ss.persona = None
@@ -113,9 +112,9 @@ with st.sidebar:
         st.warning("Consultant: quét khuôn mặt (Persona)")
         png = qr_png(exc.persona_url)
         if png:
-            st.image(png, caption="Quét bằng điện thoại", use_container_width=True)
+            st.image(png, caption="Quét bằng điện thoại", width="stretch")
         st.markdown(f"[Mở link xác thực]({exc.persona_url})")
-        if st.button("✅ Tôi đã quét xong", use_container_width=True):
+        if st.button("✅ Tôi đã quét xong", width="stretch"):
             with st.spinner("Đang xác nhận với BRAIN..."):
                 try:
                     ss.client.complete_persona_auth(
@@ -125,6 +124,55 @@ with st.sidebar:
                     st.rerun()
                 except Exception as e:  # noqa: BLE001
                     st.error(str(e))
+
+# --------------------------------------------------------------------------- #
+# Job chay nen: tach khoi tab trinh duyet -> doi tab / reload / dong tab van chay
+# --------------------------------------------------------------------------- #
+@st.cache_resource
+def job_store() -> dict:
+    return {"job": None}
+
+
+def start_job(client: BrainClient, kind: str, limit: int | None, yearly: bool) -> None:
+    job = {
+        "kind": kind, "limit": limit, "done": 0, "total": limit, "logs": [],
+        "state": "running", "result": None, "error": None, "persona": None,
+        "partial": None, "stop": threading.Event(),
+    }
+
+    def log(msg: str) -> None:
+        job["logs"].append(msg)
+        del job["logs"][:-200]
+
+    def on_prog(done: int, total: int | None) -> None:
+        job["done"], job["total"] = done, total or limit
+
+    scraper = LatestAlphaScraper(client, root_dir=ROOT, log=log, fetch_yearly_stats=yearly)
+
+    def work() -> None:
+        try:
+            job["result"] = scraper.scrape_latest(kind, limit, stop_event=job["stop"], on_progress=on_prog)
+            job["state"] = "done"
+        except StopRequested:
+            job["state"] = "stopped"
+        except PersonaAuthRequired as exc:
+            job["persona"], job["state"] = exc, "error"
+            job["error"] = "Phiên đăng nhập hết hạn — quét mặt lại ở thanh bên trái rồi chạy lại."
+        except BaseException as exc:  # noqa: BLE001
+            job["state"], job["error"] = "error", str(exc) or exc.__class__.__name__
+        finally:
+            out = scraper.last_output
+            if job["state"] != "done" and out.get("partial") and Path(out["csv"]).exists():
+                job["partial"] = out
+
+    job_store()["job"] = job
+    threading.Thread(target=work, name="brain-scrape", daemon=True).start()
+
+
+def job_running() -> bool:
+    j = job_store()["job"]
+    return bool(j and j["state"] == "running")
+
 
 # --------------------------------------------------------------------------- #
 # Main: chon loai alpha + so luong
@@ -137,57 +185,54 @@ with st.form("scrape"):
     count = a.number_input("Số alpha mới nhất cần cào", min_value=1, value=500, step=100)
     take_all = b.checkbox("Cào tất cả (chỉ áp dụng cho đã submit)")
     yearly = st.checkbox("Lấy thêm yearly stats (chậm, thêm 1 request/alpha)")
-    run = st.form_submit_button("🚀 Bắt đầu cào", type="primary", disabled=not is_logged_in())
+    run = st.form_submit_button("🚀 Bắt đầu cào", type="primary",
+                                disabled=not is_logged_in() or job_running())
 
 if not is_logged_in():
     st.caption("Đăng nhập ở thanh bên trái trước.")
 
-if run:
+if run and not job_running():
     kind = "simulated" if kind_label == "Đã simulate" else "submitted"
     limit = None if (kind == "submitted" and take_all) else int(count)
-    progress = st.progress(0.0, text="Đang bắt đầu...")
-    log_box = st.empty()
-    logs: list[str] = []
+    start_job(ss.client, kind, limit, yearly)
 
-    def log(msg: str) -> None:
-        logs.append(msg)
-        log_box.code("\n".join(logs[-12:]))
 
-    def on_prog(done: int, total: int | None) -> None:
-        t = total or limit or max(done, 1)
-        progress.progress(min(done / max(t, 1), 1.0), text=f"{done}/{t} alpha")
+@st.fragment(run_every=1)
+def job_panel() -> None:
+    job = job_store()["job"]
+    if not job:
+        return
+    running = job["state"] == "running"
+    t = job["total"] or job["limit"] or max(job["done"], 1)
+    label = {"running": "Đang cào", "done": "Xong", "stopped": "Đã dừng", "error": "Lỗi"}[job["state"]]
+    st.progress(min(job["done"] / max(t, 1), 1.0), text=f"{label}: {job['done']}/{t} alpha")
+    if running and st.button("⏹ Dừng", key="stop_btn"):
+        job["stop"].set()
+    if job["logs"]:
+        st.code("\n".join(job["logs"][-12:]))
+    if job["state"] == "error":
+        st.error(job["error"])
+        if job["persona"] is not None and ss.persona is None:
+            ss.persona = job["persona"]
+    if job["partial"]:
+        st.info(f"Đã lưu phần cào được trước khi ngắt:\n\n`{job['partial']['csv']}`\n\n`{job['partial']['jsonl']}`")
+    if not running and job.get("_shown") is not True:
+        job["_shown"] = True
+        st.rerun(scope="app")  # cap nhat bang ket qua / nut bam
 
-    scraper = LatestAlphaScraper(ss.client, root_dir=ROOT, log=log, fetch_yearly_stats=yearly)
 
-    def show_partial() -> None:
-        out = scraper.last_output
-        if out.get("partial") and Path(out["csv"]).exists():
-            st.info(f"Đã lưu phần cào được trước khi ngắt:\n\n`{out['csv']}`\n\n`{out['jsonl']}`")
-
-    try:
-        m = scraper.scrape_latest(kind, limit, stop_event=threading.Event(), on_progress=on_prog)
-        progress.progress(1.0, text=f"Xong: {m['count']} alpha")
-        ss.result = m
-    except StopRequested:
-        st.warning("Đã dừng.")
-        show_partial()
-    except PersonaAuthRequired as exc:
-        ss.persona = exc
-        st.error("Phiên đăng nhập hết hạn — quét mặt lại ở thanh bên trái.")
-        show_partial()
-    except Exception as exc:  # noqa: BLE001
-        st.error(f"Lỗi: {exc}")
-        show_partial()
+job_panel()
 
 # --------------------------------------------------------------------------- #
 # Ket qua
 # --------------------------------------------------------------------------- #
-m = ss.result
+_job = job_store()["job"]
+m = _job["result"] if _job and _job["state"] == "done" else None
 if m:
     st.subheader(f"Kết quả: {m['count']} alpha")
     st.caption(f"Đã lưu: `{m['output_csv']}`  ·  raw: `{m['output_jsonl']}`")
     df = pd.DataFrame(m["rows"])
-    st.dataframe(df, use_container_width=True, height=480)
+    st.dataframe(df, width="stretch", height=480)
     c1, c2 = st.columns(2)
     c1.download_button("⬇️ Tải CSV (đầy đủ cột)", df.to_csv(index=False).encode("utf-8-sig"),
                        file_name=Path(m["output_csv"]).name, mime="text/csv")
